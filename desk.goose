@@ -739,6 +739,12 @@ fn draw_term() {
     }
 }
 
+// アプリの小さい絵。32 の絵がないときは、64 の絵を縮めて出す
+fn draw_small(i: i64, x: f64, y: f64, size: f64) {
+    if apps[i].small > 0 { neo9::sprite(apps[i].small, x, y, size, 0.0); }
+    else { neo9::sprite(apps[i].big, x, y, size / 2.0, 0.0); }
+}
+
 // ----- 検索 -----
 
 const APP = 0;
@@ -854,8 +860,9 @@ fn draw_search() {
         let hot = over(x + 8.0, yy, SW - 16.0, 44.0);
         if hot || i == chosen { glass(x + 8.0, yy, SW - 16.0, 44.0, 6.0, if i == chosen { 0xdcebfb } else { 0xe9eff7 }, 255); }
         let hit = hits[i];
-        let pic = if hit.kind == APP { apps[hit.app].small } else if hit.kind == COMMAND { pic_term_small } else { pic_file };
-        neo9::sprite(pic, x + 32.0, yy + 22.0, if hit.kind == FILE { 0.45 } else { 0.9 }, 0.0);
+        if hit.kind == APP { draw_small(hit.app, x + 32.0, yy + 22.0, 0.9); }
+        else if hit.kind == COMMAND { neo9::sprite(pic_term_small, x + 32.0, yy + 22.0, 0.9, 0.0); }
+        else { neo9::sprite(pic_file, x + 32.0, yy + 22.0, 0.45, 0.0); }
         neo9::color(INK);
         neo9::font(16.0, 0);
         let name: u8[>..] = if hit.kind == APP { str(apps[hit.app].name) } else if hit.kind == COMMAND { str(commands[hit.from..hit.to]) } else { str(mine[hit.from..hit.to]) };
@@ -877,7 +884,11 @@ var starting = false;                // スタートを開いている
 var setting = false;                 // その中の、設定の画面
 const BOOT = "/h0/startup";
 
-fn open_start() { starting = true; setting = false; searching = false; }
+var picked = -1;                     // 矢印キーで選んだもの。アプリ、最近使ったものの順の番号。-1 はなし
+var app_row = 0;                     // アプリと、最近使ったものの、上に隠れている行の数
+var recent_row = 0;
+
+fn open_start() { starting = true; setting = false; searching = false; picked = -1; app_row = 0; recent_row = 0; }
 
 // /h0/startup に「desk &」の行があるか
 fn boots() -> bool {
@@ -938,59 +949,162 @@ fn draw_start() {
     if setting { draw_setting(x, y); } else { draw_menu(x, y); }
 }
 
-fn draw_menu(x: f64, y: f64) {
-    heading(x + 24.0, y + 18.0, "アプリ");
+fn count_apps() -> i64 {
     var n = 0;
-    var want = -1;
-    for i in apps.len {
-        if apps[i].show && n < 8 {
-            let ax = x + 18.0 + (n % 4) * 106.0;
-            let ay = y + 40.0 + (n / 4) * 84.0;
-            n += 1;
-            if over(ax, ay, 104.0, 82.0) { glass(ax, ay, 104.0, 82.0, 6.0, 0xe5f0fb, 255); if click { want = i; } }
-            neo9::sprite(apps[i].big, ax + 52.0, ay + 30.0, 0.68, 0.0);
-            neo9::font(13.0, 0);
-            neo9::color(INK);
-            label(ax + 4.0, ay + 58.0, 96.0, apps[i].name);
+    for i in apps.len { if apps[i].show { n += 1; } }
+    return n;
+}
+
+// スタートの k 番目のアプリ
+fn app_at(k: i64) -> i64 {
+    var n = 0;
+    for i in apps.len { if apps[i].show { if n == k { return i; } n += 1; } }
+    return -1;
+}
+
+fn count_recent() -> i64 {
+    var n = 0;
+    each_split(recent[..], '\n') { if it.len > 0 { n += 1; } };
+    return n;
+}
+
+fn recent_at(k: i64) -> u8[>..] {
+    var out: u8[>..] = [];
+    var n = 0;
+    each_split(recent[..], '\n') { if it.len > 0 { if n == k { out.append(it); } n += 1; } };
+    return out;
+}
+
+// 最近使ったものから 1 つだけ外す。ファイルは消さない
+fn forget(k: i64) {
+    let gone = recent_at(k);
+    var rest: u8[>..] = [];
+    each_split(recent[..], '\n') { if it.len > 0 && it != gone[..] { format(rest, it, "\n"); } };
+    recent.resize(0, 0);
+    recent.append(rest[..]);
+    save_memory();
+}
+
+fn app_rows() -> i64 { return if count_apps() > 4 { 2 } else { 1 }; }
+fn recent_rows() -> i64 { return if count_apps() > 4 { 3 } else { 5 }; }
+
+fn open_picked(k: i64) {
+    let a = count_apps();
+    starting = false;
+    if k < a { launch_or_show(app_at(k)); return; }
+    let line = recent_at(k - a);
+    reopen(line[..]);
+}
+
+// 矢印で選び、Enter で開く。Delete は、最近使ったものから外す
+fn start_keys() {
+    let a = count_apps();
+    for k in typed {
+        let all = a + count_recent();
+        if k == -27 { starting = false; }
+        else if setting || all == 0 { continue; }
+        else if k == -13 && picked >= 0 { open_picked(picked); return; }
+        else if k == -46 && picked >= a { forget(picked - a); picked = min(picked, all - 2); }
+        else if k <= -37 && k >= -40 {
+            if picked < 0 { picked = 0; }
+            else if k == -37 { picked = max(picked - 1, 0); }
+            else if k == -39 { picked = min(picked + 1, all - 1); }
+            else if k == -38 { picked = if picked > a { picked - 1 } else if picked == a { max((a - 1) / 4 * 4, 0) } else if picked >= 4 { picked - 4 } else { picked }; }
+            else if picked >= a { picked = min(picked + 1, all - 1); }
+            else if picked / 4 < (a - 1) / 4 { picked = min(picked + 4, a - 1); }
+            else { picked = min(a, all - 1); }
+            // 選んだものが見える所まで送る
+            if picked < a { app_row = min(max(app_row, picked / 4 - app_rows() + 1), picked / 4); }
+            else { recent_row = min(max(recent_row, picked - a - recent_rows() + 1), picked - a); }
         }
     }
-    let ry = y + 50.0 + (if n > 4 { 168.0 } else { 84.0 });
+}
+
+// 続きがあるときの、右の細い棒
+fn draw_rail(x: f64, y: f64, h: f64, from: i64, room: i64, all: i64) {
+    if all <= room { return; }
+    neo9::color(0xdde3ec);
+    neo9::round(x, y, 4.0, h, 2.0);
+    neo9::color(0x9aa7b8);
+    neo9::round(x, y + h * from / all, 4.0, h * room / all, 2.0);
+}
+
+fn draw_menu(x: f64, y: f64) {
+    heading(x + 24.0, y + 18.0, "アプリ");
+    let a = count_apps();
+    let rows = app_rows();
+    let lines = (a + 3) / 4;
+    let ry = y + 50.0 + rows * 84.0;
+    if over(x, y, MW, ry - y) { app_row += wheel; }
+    app_row = min(max(app_row, 0), max(lines - rows, 0));
+    var want = -1;
+    for n in min(rows * 4, a - app_row * 4) {
+        let k = app_row * 4 + n;
+        let i = app_at(k);
+        let ax = x + 14.0 + (n % 4) * 106.0;
+        let ay = y + 40.0 + (n / 4) * 84.0;
+        let hot = over(ax, ay, 104.0, 82.0);
+        if hot || k == picked { glass(ax, ay, 104.0, 82.0, 6.0, if k == picked { 0xcfe3f9 } else { 0xe5f0fb }, 255); }
+        if hot && click { want = k; }
+        neo9::sprite(apps[i].big, ax + 52.0, ay + 30.0, 0.68, 0.0);
+        neo9::font(13.0, 0);
+        neo9::color(INK);
+        label(ax + 4.0, ay + 58.0, 96.0, apps[i].name);
+    }
+    draw_rail(x + MW - 14.0, y + 44.0, rows * 84.0 - 8.0, app_row, rows, lines);
+
     heading(x + 24.0, ry, "最近使ったもの");
-    let room = if n > 4 { 3 } else { 5 };
-    var again: u8[>..] = [];
-    var k = 0;
-    each_split(recent[..], '\n') {
-        if it.len > 0 && k < room {
-            let is_app = starts_with(it, "app=");
-            let ly = ry + 24.0 + k * 44.0;
-            k += 1;
-            if over(x + 16.0, ly, MW - 32.0, 42.0) { glass(x + 16.0, ly, MW - 32.0, 42.0, 6.0, 0xe5f0fb, 255); if click { again.append(it); } }
-            var pic = pic_file;
-            var size = 0.45;
-            if is_app { for i in apps.len { if apps[i].name == it[4..] { pic = apps[i].big; } } }
-            else if starts_with(mime_of(it), "audio/") { pic = pic_sound; }
-            neo9::sprite(pic, x + 42.0, ly + 21.0, size, 0.0);
-            // ファイルは、名前と、ある場所を分けて出す
-            var cut = it.len;
-            if !is_app { while cut > 5 && it[cut - 1] != '/' { cut -= 1; } }
-            let name = if is_app { it[4..] } else { it[cut..] };
-            let side: u8[>..] = if is_app { str("アプリ") } else { str(it[5..max(cut - 1, 5)]) };
-            neo9::font(15.0, 0);
-            neo9::color(INK);
-            neo9::text(x + 66.0, ly + 12.0, name[..fits(name, 230.0)]);
-            neo9::font(13.0, 0);
-            neo9::color(GREY);
-            let w = fits(side[..], 130.0);
-            neo9::text(x + MW - 28.0 - neo9::textw(side[..w]), ly + 14.0, side[..w]);
+    let all = count_recent();
+    let room = recent_rows();
+    if over(x, ry, MW, y + MH - 53.0 - ry) { recent_row += wheel; }
+    recent_row = min(max(recent_row, 0), max(all - room, 0));
+    var gone = -1;
+    for n in min(room, all - recent_row) {
+        let k = recent_row + n;
+        let line = recent_at(k);
+        let is_app = starts_with(line[..], "app=");
+        let ly = ry + 24.0 + n * 44.0;
+        let hot = over(x + 16.0, ly, MW - 36.0, 42.0);
+        let lit = a + k == picked;
+        if hot || lit { glass(x + 16.0, ly, MW - 36.0, 42.0, 6.0, if lit { 0xcfe3f9 } else { 0xe5f0fb }, 255); }
+        var pic = pic_file;
+        if is_app { for i in apps.len { if apps[i].name == line[4..] { pic = apps[i].big; } } }
+        else {
+            let m = mime_of(line[..]);
+            if starts_with(m, "audio/") { pic = pic_sound; } else if starts_with(m, "image/") { pic = pic_image; } else if starts_with(m, "text/") { pic = pic_text; }
         }
-    };
-    if k == 0 { neo9::font(14.0, 0); neo9::color(GREY); neo9::text(x + 24.0, ry + 30.0, "まだありません。開いたアプリとファイルが、ここに並びます"); }
+        neo9::sprite(pic, x + 42.0, ly + 21.0, 0.45, 0.0);
+        // ファイルは、名前と、ある場所を分けて出す
+        var cut = line.len;
+        if !is_app { while cut > 5 && line[cut - 1] != '/' { cut -= 1; } }
+        let name: u8[>..] = if is_app { str(line[4..]) } else { str(line[cut..]) };
+        let side: u8[>..] = if is_app { str("アプリ") } else { str(line[5..max(cut - 1, 5)]) };
+        neo9::font(15.0, 0);
+        neo9::color(INK);
+        neo9::text(x + 66.0, ly + 12.0, name[..fits(name[..], 220.0)]);
+        neo9::font(13.0, 0);
+        neo9::color(GREY);
+        let w = fits(side[..], 110.0);
+        neo9::text(x + MW - 56.0 - neo9::textw(side[..w]), ly + 14.0, side[..w]);
+        // 右の × は、これだけを外す
+        let cross = over(x + MW - 50.0, ly + 7.0, 28.0, 28.0);
+        if hot || lit {
+            if cross { glass(x + MW - 50.0, ly + 7.0, 28.0, 28.0, 5.0, 0xffffff, 255); }
+            neo9::color(GREY);
+            neo9::pen(1.5);
+            neo9::line(x + MW - 40.0, ly + 17.0, x + MW - 32.0, ly + 25.0);
+            neo9::line(x + MW - 32.0, ly + 17.0, x + MW - 40.0, ly + 25.0);
+        }
+        if hot && click { if cross { gone = k; } else { want = a + k; } }
+    }
+    draw_rail(x + MW - 14.0, ry + 26.0, room * 44.0 - 6.0, recent_row, room, all);
+    if all == 0 { neo9::font(14.0, 0); neo9::color(GREY); neo9::text(x + 24.0, ry + 30.0, "まだありません。開いたアプリとファイルが、ここに並びます"); }
     neo9::color(0xdde3ec);
     neo9::bar(x + 1.0, y + MH - 53.0, MW - 2.0, 1.0);
     if menu_button(x + 20.0, y + MH - 44.0, 96.0, "設定") { setting = true; boot_on = boots(); click = false; }
     if menu_button(x + MW - 196.0, y + MH - 44.0, 176.0, "デスクトップを閉じる") { save_memory(); neo9::close(); exit(0); }
-    if want >= 0 { starting = false; launch_or_show(want); }
-    if again.len > 0 { starting = false; reopen(again[..]); }
+    if gone >= 0 { forget(gone); picked = -1; }
+    if want >= 0 { open_picked(want); }
 }
 
 fn draw_setting(x: f64, y: f64) {
@@ -1092,7 +1206,7 @@ fn draw_bar() {
                 glass(x + 1.0, y + 4.0, 42.0, 40.0, 5.0, 0xffffff, 200);
                 if click { want = i; }
             }
-            neo9::sprite(apps[i].small, x + 22.0, y + 23.0, 0.88, 0.0);
+            draw_small(i, x + 22.0, y + 23.0, 0.88);
             if apps[i].busy { neo9::color(BLUE); neo9::round(x + 14.0, y + 41.0, 16.0, 3.0, 1.5); }
             x += 46.0;
         }
@@ -1176,7 +1290,7 @@ fn main() {
         else {
             var letters = false;
             for k in typed { if k >= 32 { letters = true; } }
-            for k in typed { if k == -27 { starting = false; } }
+            if starting && !letters { start_keys(); }
             if letters { starting = false; open_search(); search_keys(); }
         }
 

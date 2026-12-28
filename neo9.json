@@ -1,6 +1,6 @@
 {
  "name": "desk",
- "version": "0.3.1",
+ "version": "0.4",
  "title": "デスクトップ (アイコンからアプリを始め、ファイルを開く)",
  "license": "MIT, LGPL-3.0, Apache-2.0",
  "needs": ["piano", "qt"],
