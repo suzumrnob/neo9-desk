@@ -1,6 +1,8 @@
 // desk: neo9 のデスクトップ。アイコンからアプリを始め、フォルダーを見て、ファイルを合うアプリで開く
 //
 //   cc -sub kidou.c -o /h0/CMDS/kidou
+//   cc -sub -DDRAW desktopfly.c -o /h0/CMDS/tobu
+//   cc desktopfly.c -o desktopfly
 //   goose build desk.goose
 //   desk &
 //
@@ -14,6 +16,10 @@ import neo9;
 extern "kidou" {
     fn start(line: const u8[:]) -> i32;
     fn running(name: const u8[:]) -> i32;
+    fn how_many(name: const u8[:]) -> i32 = "count";
+    fn screen() -> i32;
+    fn ground(on: i32) -> i32;
+    fn drop_image(img: i32) = "drop";
     fn next_event() -> i32 = "next";
     fn event_a() -> i32 = "a";
     fn event_b() -> i32 = "b";
@@ -30,10 +36,16 @@ extern "kidou" {
     fn chdir_to(path: const u8[:]) -> i32;
 }
 
+// desktopfly の絵を、壁紙の上に描く絵筆
+extern "tobu" {
+    fn fly_look() -> i32 = "look";
+    fn fly_frame(w: f64, h: f64) = "frame";
+}
+
 const HOME = "/h0/PKG/desk/";
 const MINE = "/h0/USER/applications";
-const W = 960;
-const H = 600;
+var W = 960.0;                       // 窓の広さ。画面いっぱいのときは、画面に合わせる
+var H = 600.0;
 const BAR = 48;                      // 下の帯の高さ
 const INK = 0x1b1b1f;
 const GREY = 0x5f6368;
@@ -54,10 +66,11 @@ fn say(s: const u8[:], bad: bool) {
 
 // ----- 覚えておくこと (設定と、最近使ったもの) -----
 
-const MEMORY = "/h0/USER/.desk";     // 1 行に 1 つ。 paper=番号  app=アプリの名前  file=ファイルの場所 (新しい順)
+const MEMORY = "/h0/USER/.desk";     // 1 行に 1 つ。 paper=番号  wide=1 (画面いっぱい)  app=アプリの名前  file=ファイルの場所 (新しい順)
 const KEEP = 12;                     // 最近使ったものを覚えておく数
 var recent: u8[>..] = [];
 var paper_kind = 0;
+var wide = false;                    // 画面いっぱいに広げて、一番下に敷く
 
 // 書いて、読み返して確かめる
 fn write_sure(path: const u8[:], data: const u8[:]) -> bool {
@@ -66,7 +79,7 @@ fn write_sure(path: const u8[:], data: const u8[:]) -> bool {
 }
 
 fn save_memory() {
-    if !write_sure(MEMORY, str("paper=", paper_kind, "\n", recent)[..]) {
+    if !write_sure(MEMORY, str("paper=", paper_kind, "\nwide=", if wide { 1 } else { 0 }, "\n", recent)[..]) {
         say("設定と履歴を保存できません。ディスクの空きを確かめてください", true);
     }
 }
@@ -76,6 +89,7 @@ fn load_memory() {
     if !file_exists(MEMORY) || !read_file(MEMORY, all) { return; }
     each_split(all[..], '\n') {
         if starts_with(it, "paper=") { let v, _ = parse_int(it[6..]); paper_kind = min(max(v, 0), 3); }
+        else if it == "wide=1" { wide = true; }
         else if starts_with(it, "app=") || starts_with(it, "file=") { format(recent, it, "\n"); }
     };
 }
@@ -191,6 +205,12 @@ var last_at = 0.0;
 fn launch(i: i64, file: const u8[:]) {
     if apps[i].exec == "@files" { toggle(FOLDER); return; }
     if apps[i].exec == "@term" { toggle(TERM); return; }
+    if apps[i].exec == "@autostart" { edit_autostart(); return; }
+    begin(i, file);
+}
+
+// ほかのプログラムとして始める
+fn begin(i: i64, file: const u8[:]) {
     let name = str(apps[i].name);
     if !installed(i) {
         say(str(name, " は、まだ入っていません。TERM で  pkg ", command(apps[i].exec), "  と打って入れてください"), true);
@@ -214,6 +234,48 @@ fn launch(i: i64, file: const u8[:]) {
     let line: u8[>..] = if file.len > 0 { str("file=", file) } else { str("app=", name) };
     used(line[..]);
     if apps[i].single { watching = i; give_up = neo9::ms() + 10000.0; }
+}
+
+// ----- autostart -----
+
+// デスクトップが開いたときに動く命令。neo9 の /h0/startup と同じ手続きファイルで、shell がそのまま動かす。
+// だから atdate も every も、startup と同じに働く
+const AUTO = "/h0/USER/autostart";
+
+fn edit_autostart() {
+    let i = app_for("text/plain");
+    if i < 0 { say("autostart を書くメモ帳がありません。デスクトップを入れ直してください", true); return; }
+    if !file_exists(AUTO) {
+        let first = str("* autostart : デスクトップが開いたときに、上から順に動く命令\n",
+            "* 書き方は neo9 の startup と同じ。行の初めが * ならメモで、動きません\n",
+            "* 下の見本は、初めの * を消して保存すると、次に開いたときから動きます\n",
+            "* アプリの終わりには & を付けます (付けないと、閉じるまで次の行へ進みません)\n",
+            "* 次の goon は、動かない行があっても続ける印です\n",
+            "goon\n",
+            "*\n",
+            "* いつも PIANO を開く\n",
+            "*piano &\n",
+            "* 12 月 25 日だけ、壁紙の上をサンタが飛ぶ (絵の名前は desktopfly で出ます)\n",
+            "*atdate 12/25 desktopfly santa\n",
+            "* 開くたびに、次の絵\n",
+            "*desktopfly -next\n",
+            "* 土曜と日曜だけ\n",
+            "*atdate sat,sun piano &\n",
+            "* 1 日に 1 回だけ\n",
+            "*every day memocho &\n");
+        if !write_sure(AUTO, first[..]) { say(str(AUTO, " を作れません。ディスクの空きを確かめてください"), true); return; }
+    }
+    begin(i, AUTO);
+}
+
+// 動かすのは、1 つ目のデスクトップだけ。autostart に desk と書いてあっても、くり返し開かない
+fn run_autostart() {
+    if !file_exists(AUTO) || how_many("desk") > 1 { return; }
+    var all: u8[>..] = [];
+    if !read_file(AUTO, all) { say(str(AUTO, " を読めないので、動かしませんでした"), true); return; }
+    var some = false;
+    each_split(all[..], '\n') { let l = trim(it); if l.len > 0 && l[0] != '*' { some = true; } };
+    if some && start(str("shell ", AUTO)[..]) < 0 { say("autostart を始められません。ほかのアプリを閉じてから、デスクトップを開き直してください", true); }
 }
 
 // ----- フォルダー -----
@@ -403,8 +465,13 @@ fn label(x: f64, y: f64, w: f64, s: const u8[:]) {
 var paper: i32 = 0;                  // 壁紙
 
 // 青、緑、夕焼け、夜
+var paper_w = 0.0;
+var paper_h = 0.0;
+
 fn make_paper() {
-    if paper == 0 { paper = neo9::image(W, H); }
+    if paper != 0 && (paper_w != W || paper_h != H) { drop_image(paper); paper = 0; }
+    if paper == 0 { paper = neo9::image(W as! i32, H as! i32); paper_w = W; paper_h = H; }
+    let big = max(W / 960.0, H / 600.0);
     let k = paper_kind;
     let top: i32[4] = [0xcfe4fa, 0xd9f1e2, 0xfde3cf, 0x1c2440];
     let low: i32[4] = [0x7fb2ea, 0x86c9a4, 0xf0a08a, 0x0d1226];
@@ -415,7 +482,7 @@ fn make_paper() {
         let bright = if k == 3 { 0.34 + i * 0.05 } else { 0.98 - i * 0.03 };
         neo9::color(neo9::hsv((hue[k] + i * 5.0) as! i64 % 360, 0.42 + i * 0.07, bright));
         neo9::alpha(70);
-        neo9::ellipse(620.0 + i * 34.0, 690.0 - i * 6.0, 620.0 - i * 62.0, 440.0 - i * 44.0);
+        neo9::ellipse(W - (340.0 - i * 34.0) * big, H + (90.0 - i * 6.0) * big, (620.0 - i * 62.0) * big, (440.0 - i * 44.0) * big);
     }
     neo9::alpha(255);
     neo9::target(0);
@@ -1107,6 +1174,48 @@ fn draw_menu(x: f64, y: f64) {
     if want >= 0 { open_picked(want); }
 }
 
+var reshape = false;                 // このコマを描き終えたら、広さを変える
+
+// 窓を開く。画面いっぱいのときは、画面と同じ形の窓にして、一番下に敷く
+fn open_window() -> bool {
+    W = 960.0;
+    H = 600.0;
+    if wide {
+        let s = screen();
+        let sw = (s & 65535) as f64;
+        let sh = (s >> 16) as f64;
+        if sw > 0.0 && sh > 0.0 {
+            H = min(max(sh / 1.25, 600.0), 900.0) as! i64;
+            W = min(max(H * sw / sh, 800.0), 1920.0) as! i64;
+        }
+    }
+    if !neo9::open("neo9 デスクトップ", W as! i32, H as! i32) { return false; }
+    if wide && ground(1) != 1 {
+        neo9::close();
+        wide = false;
+        W = 960.0;
+        H = 600.0;
+        say("この neo9 では、画面いっぱいに広げられません。neo9 のページを開き直して、新しくしてください", true);
+        return neo9::open("neo9 デスクトップ", 960, 600);
+    }
+    return true;
+}
+
+// 広さを変える。窓を開き直すだけで、動いているアプリと TERM はそのまま
+fn change_shape() {
+    reshape = false;
+    wide = !wide;
+    let want = wide;
+    neo9::close();
+    if !open_window() { print("窓を開けません。もう一度 desk と打ってください"); exit(1); }
+    make_paper();
+    for p in 2 {
+        pan_x[p] = min(max(pan_x[p], 60.0 - PW), W - 60.0);
+        pan_y[p] = min(max(pan_y[p], 0.0), H - BAR - 38.0);
+    }
+    if wide == want { save_memory(); }
+}
+
 fn draw_setting(x: f64, y: f64) {
     if menu_button(x + 18.0, y + 14.0, 76.0, "← 戻る") { setting = false; click = false; }
     neo9::font(18.0, 1);
@@ -1133,19 +1242,27 @@ fn draw_setting(x: f64, y: f64) {
     neo9::color(0xffffff);
     neo9::disc(if boot_on { sx + 35.0 } else { sx + 13.0 }, y + 251.0, 9.0);
     if over(x + 16.0, y + 232.0, MW - 32.0, 38.0) && click { set_boot(!boot_on); boot_on = boots(); }
-    heading(x + 24.0, y + 300.0, "最近使ったもの");
-    if menu_button(x + 24.0, y + 326.0, 130.0, "履歴を消す") { recent.resize(0, 0); save_memory(); say("最近使ったものを消しました。アプリとファイルは、そのままです", false); }
+    heading(x + 24.0, y + 290.0, "広さ");
+    neo9::font(15.0, 0);
+    neo9::text(x + 24.0, y + 322.0, "画面いっぱいに広げて、一番下に敷く");
+    glass(sx, y + 318.0, 48.0, 26.0, 13.0, if wide { BLUE } else { 0xa9b2be }, 255);
+    neo9::color(0xffffff);
+    neo9::disc(if wide { sx + 35.0 } else { sx + 13.0 }, y + 331.0, 9.0);
+    if over(x + 16.0, y + 312.0, MW - 32.0, 38.0) && click { reshape = true; }
+    heading(x + 24.0, y + 370.0, "最近使ったもの");
+    if menu_button(x + 24.0, y + 396.0, 130.0, "履歴を消す") { recent.resize(0, 0); save_memory(); say("最近使ったものを消しました。アプリとファイルは、そのままです", false); }
 }
 
 // ----- アイコンと下の帯 -----
 
 fn draw_icons() {
+    let rows = max(((H - BAR - 14.0) / 104.0) as! i64, 1);
     var n = 0;
     var want = -1;
     for i in apps.len {
         if apps[i].show {
-            let x = 10.0 + (n / 5) * 100.0;
-            let y = 14.0 + (n % 5) * 104.0;
+            let x = 10.0 + (n / rows) * 100.0;
+            let y = 14.0 + (n % rows) * 104.0;
             n += 1;
             if over(x, y, 96.0, 100.0) {
                 glass(x, y, 96.0, 100.0, 6.0, 0xffffff, 90);
@@ -1162,8 +1279,11 @@ fn draw_icons() {
 
 fn two(n: i32) -> u8[>..] { return str(if n < 10 { "0" } else { "" }, n); }
 
+// autostart は設定のファイルなので、下の帯には並べない
+fn on_bar(i: i64) -> bool { return apps[i].show && apps[i].exec != "@autostart"; }
+
 fn draw_bar() {
-    let y = (H - BAR) as f64;
+    let y = H - BAR;
     neo9::color(0xeef4fb);
     neo9::alpha(232);
     neo9::bar(0.0, y, W, BAR);
@@ -1171,8 +1291,8 @@ fn draw_bar() {
     neo9::color(0xc9d6e6);
     neo9::bar(0.0, y, W, 1.0);
     var count = 0;
-    for i in apps.len { if apps[i].show { count += 1; } }
-    var x = (W - 252 - count * 46) as f64 / 2.0;
+    for i in apps.len { if on_bar(i) { count += 1; } }
+    var x = (W - 252.0 - count * 46.0) / 2.0;
     // スタート
     if over(x, y, 44.0, BAR) || starting { glass(x + 1.0, y + 4.0, 42.0, 40.0, 5.0, 0xffffff, 200); }
     glass(x + 9.0, y + 11.0, 26.0, 26.0, 7.0, BLUE, 255);
@@ -1201,7 +1321,7 @@ fn draw_bar() {
     x += 206.0;
     var want = -1;
     for i in apps.len {
-        if apps[i].show {
+        if on_bar(i) {
             if over(x, y, 44.0, BAR) {
                 glass(x + 1.0, y + 4.0, 42.0, 40.0, 5.0, 0xffffff, 200);
                 if click { want = i; }
@@ -1256,10 +1376,10 @@ fn draw_panel(p: i64) {
 }
 
 fn main() {
-    guard neo9::open("neo9 デスクトップ", W, H) else { print("窓を開けません。もう一度 desk と打ってください"); exit(1); }
+    load_memory();
+    guard open_window() else { print("窓を開けません。もう一度 desk と打ってください"); exit(1); }
     guard_keys();
     neo9::fps(30.0);
-    load_memory();
     make_paper();
     pic_folder = picture("folder", 64);
     pic_folder_small = picture("folder", 32);
@@ -1272,6 +1392,7 @@ fn main() {
     load_apps();
     add_inside("ファイル", "@files", "folder", "files;folder;フォルダー;");
     add_inside("TERM", "@term", "term", "term;terminal;shell;neo9;端末;命令;ターミナル;");
+    add_inside("autostart", "@autostart", "rocket", "autostart;startup;atdate;every;自動;起動;じどう;");
     let _ = chdir_to("/h0/USER");
     where_am_i();
     put("neo9 の命令を打てます。一覧は help、終わるときは exit\n");
@@ -1306,6 +1427,8 @@ fn main() {
         if starting && click && aim != START && aim != TASKBAR && aim != MESSAGE { starting = false; }
 
         neo9::draw(paper, 0.0, 0.0);
+        if tick % 8 == 0 && fly_look() < 0 { say("desktopfly の絵を読めません。PNG、JPEG、GIF、WebP が使えます", true); }
+        fly_frame(W, H - BAR);
         layer = ICONS;
         draw_icons();
         let top = front;             // 描いている間に入れかわっても、このコマの順は変えない
@@ -1319,5 +1442,7 @@ fn main() {
         draw_message();
         if close_search { searching = false; }
         neo9::show();
+        if reshape { change_shape(); }
+        if tick == 2 { run_autostart(); }      // 初めの画面を出してから。始まったアプリは、デスクトップの手前に出る
     }
 }

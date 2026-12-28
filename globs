@@ -5,6 +5,7 @@ audio/x-wav:*.wav
 image/png:*.png
 image/jpeg:*.jpg
 text/plain:*.txt
+text/plain:*autostart
 text/markdown:*.md
 text/x-csrc:*.c
 text/x-goose:*.goose

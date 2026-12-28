@@ -27,6 +27,21 @@ EXPORT("running") int running(const char *s, int n) {
     return 0;
 }
 
+/* その名前のプロセスの数 */
+EXPORT("count") int count(const char *s, int n) {
+    static Prdsc d;
+    int k = 0;
+    for (int i = 1; i < 64; i++)
+        if (F_GPrDsc(i, &d) >= 0 && (d.state == 1 || d.state == 2) && !d.lead && (int)strlen(d.name) == n && !memcmp(d.name, s, n)) k++;
+    return k;
+}
+
+/* 画面の広さ (横 + 縦 * 65536)。画面いっぱいの「地」にする。できれば 1、前の neo9 なら 0 */
+SYS("F$WinCtl") int F_WinCtl(void *, int op, int a);
+EXPORT("screen") int screen(void) { return F_WinCtl(0, 8, 0); }
+EXPORT("ground") int ground(int on) { return F_WinCtl(gfx_window(), 20, on); }
+EXPORT("drop") void drop(int img) { gfx_drop(img); }
+
 /* 次のできごと。0 なし、1 キー、2 文字、3 押した、4 回した、9 ほか */
 static GEvent e;
 EXPORT("next") int next(void) {
