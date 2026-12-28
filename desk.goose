@@ -42,6 +42,7 @@ extern "tobu" {
     fn fly_frame(w: f64, h: f64) = "frame";
 }
 
+const VERSION = "0.7";               // neo9.json の version と同じにする
 const HOME = "/h0/PKG/desk/";
 const MINE = "/h0/USER/applications";
 var W = 960.0;                       // 窓の広さ。画面いっぱいのときは、画面に合わせる
@@ -270,6 +271,8 @@ fn edit_autostart() {
 
 // 動かすのは、1 つ目のデスクトップだけ。autostart に desk と書いてあっても、くり返し開かない
 fn run_autostart() {
+    var again: u8[>..] = [];
+    if file_exists(AGAIN) && read_file(AGAIN, again) && again.len > 0 { let _ = write_file(AGAIN, ""); return; }
     if !file_exists(AUTO) || how_many("desk") > 1 { return; }
     var all: u8[>..] = [];
     if !read_file(AUTO, all) { say(str(AUTO, " を読めないので、動かしませんでした"), true); return; }
@@ -397,6 +400,7 @@ const TASKBAR = 4;
 const SEARCH = 5;
 const START = 6;
 const MESSAGE = 7;
+const ASK = 8;
 
 fn poll() {
     click = false;
@@ -1189,14 +1193,15 @@ fn open_window() -> bool {
             W = min(max(H * sw / sh, 800.0), 1920.0) as! i64;
         }
     }
-    if !neo9::open("neo9 デスクトップ", W as! i32, H as! i32) { return false; }
+    let title: u8[>..] = str("neo9 デスクトップ ", VERSION);
+    if !neo9::open(title[..], W as! i32, H as! i32) { return false; }
     if wide && ground(1) != 1 {
         neo9::close();
         wide = false;
         W = 960.0;
         H = 600.0;
         say("この neo9 では、画面いっぱいに広げられません。neo9 のページを開き直して、新しくしてください", true);
-        return neo9::open("neo9 デスクトップ", 960, 600);
+        return neo9::open(title[..], 960, 600);
     }
     return true;
 }
@@ -1221,6 +1226,10 @@ fn draw_setting(x: f64, y: f64) {
     neo9::font(18.0, 1);
     neo9::color(INK);
     neo9::text(x + 112.0, y + 20.0, "設定");
+    neo9::font(14.0, 0);
+    neo9::color(GREY);
+    let ver: u8[>..] = str("neo9 デスクトップ ", VERSION);
+    neo9::text(x + MW - 24.0 - neo9::textw(ver[..]), y + 23.0, ver[..]);
     heading(x + 24.0, y + 74.0, "壁紙");
     let names = ["青", "緑", "夕焼け", "夜"];
     let inks: i32[4] = [0x5f9de6, 0x5fb888, 0xf09a80, 0x222b4e];
@@ -1251,6 +1260,147 @@ fn draw_setting(x: f64, y: f64) {
     if over(x + 16.0, y + 312.0, MW - 32.0, 38.0) && click { reshape = true; }
     heading(x + 24.0, y + 370.0, "最近使ったもの");
     if menu_button(x + 24.0, y + 396.0, 130.0, "履歴を消す") { recent.resize(0, 0); save_memory(); say("最近使ったものを消しました。アプリとファイルは、そのままです", false); }
+}
+
+// ----- 版 -----
+
+var newer: u8[>..] = [];             // いま動いているものと違う版が入っていれば、その番号
+
+// 開いたまま入れ直すと、メモリーに残った前の版が動き続ける。入っている版と比べて、違えば知らせる
+fn installed_version() -> u8[>..] {
+    var all: u8[>..] = [];
+    if !read_file(str(HOME, "neo9.json"), all) { return str(""); }
+    let key = "\"version\"";
+    var i = 0;
+    while i + key.len < all.len && all[i..i + key.len] != key { i += 1; }
+    i += key.len;
+    while i < all.len && all[i] != '"' { i += 1; }
+    let a = i + 1;
+    var b = a;
+    while b < all.len && all[b] != '"' { b += 1; }
+    if b >= all.len { return str(""); }
+    return str(all[a..b]);
+}
+
+fn check_version() {
+    if update == FETCHING { return; }
+    let v = installed_version();
+    if v.len == 0 || v[..] == VERSION { newer.resize(0, 0); return; }
+    if newer[..] == v[..] { return; }
+    newer.resize(0, 0);
+    newer.append(v[..]);
+    say(str("デスクトップ ", newer[..], " が入っています。いま動いているのは ", VERSION, " です。開いているデスクトップを全部閉じてから、もう一度 desk & と打ってください"), true);
+}
+
+// 画面いっぱいのときは窓の題が見えないので、壁紙の右下に出す
+fn draw_version() {
+    if !wide && newer.len == 0 { return; }
+    let s: u8[>..] = if newer.len > 0 { str("neo9 デスクトップ ", VERSION, " (", newer[..], " が入っています。閉じて開き直してください)") } else { str("neo9 デスクトップ ", VERSION) };
+    neo9::font(13.0, 0);
+    let w = neo9::textw(s[..]);
+    glass(W - 32.0 - w, H - BAR - 34.0, w + 20.0, 24.0, 6.0, 0xffffff, 190);
+    neo9::color(INK);
+    neo9::text(W - 22.0 - w, H - BAR - 29.0, s[..]);
+}
+
+// ----- アップデート -----
+// GitHub にある版は、pkg install に答えずに読む (答えがなければ、pkg は版を出すだけで何も変えない)
+
+const SOURCE = "suzumrnob/neo9-desk";
+const FOUND = "/h0/TMP/desk.new";    // pkg の出した文字
+const AGAIN = "/h0/TMP/desk.again";  // アップデートで開き直すときの印。このときは autostart を動かさない
+const IDLE = 0;
+const CHECKING = 1;
+const FETCHING = 2;
+var update = IDLE;
+var update_at = 0.0;                 // 始めた時刻
+var offer: u8[>..] = [];             // GitHub にある、新しい版
+var asking = false;                  // 「アップデートしますか?」を出している
+var failed = false;
+
+fn ask_github() {
+    if update != IDLE || running("pkg") != 0 { return; }
+    if start(str("pkg install ", SOURCE, " </nil >", FOUND, " >>/h0/TMP/desk.err")[..]) < 0 { return; }
+    update = CHECKING;
+    update_at = neo9::ms();
+}
+
+// 1.10 は 1.9 より新しい
+fn is_newer(a: const u8[:], b: const u8[:]) -> bool {
+    var i = 0;
+    var j = 0;
+    while i < a.len || j < b.len {
+        var x = 0;
+        var y = 0;
+        while i < a.len && a[i] != '.' { if a[i] >= '0' && a[i] <= '9' { x = x * 10 + (a[i] - '0'); } i += 1; }
+        while j < b.len && b[j] != '.' { if b[j] >= '0' && b[j] <= '9' { y = y * 10 + (b[j] - '0'); } j += 1; }
+        if x != y { return x > y; }
+        i += 1;
+        j += 1;
+    }
+    return false;
+}
+
+fn begin_update() {
+    if working { say("TERM で動いている命令が終わってから、もう一度押してください", true); return; }
+    if running("pkg") != 0 { say("ほかの pkg が動いています。終わってから、もう一度押してください", true); return; }
+    if start(str("pkg install -y ", SOURCE, " </nil >", FOUND, " >>/h0/TMP/desk.err")[..]) < 0 { say("アップデートを始められません。ほかのアプリを閉じてから、もう一度押してください", true); return; }
+    update = FETCHING;
+    update_at = neo9::ms();
+    failed = false;
+}
+
+// pkg が終わったかを見て、次へ進む
+fn update_work() {
+    if update == IDLE || neo9::ms() < update_at + 1500.0 || running("pkg") != 0 { return; }
+    let was = update;
+    update = IDLE;
+    if was == CHECKING {
+        // つながらないときなどは、何も出さずに次の機会を待つ
+        var all: u8[>..] = [];
+        if !read_file(FOUND, all) { return; }
+        each_split(all[..], '\n') {
+            if starts_with(it, "desk ") {
+                var e = 5;
+                while e < it.len && it[e] != ' ' { e += 1; }
+                if is_newer(it[5..e], VERSION) { offer.resize(0, 0); offer.append(it[5..e]); asking = true; failed = false; }
+            }
+        };
+        return;
+    }
+    if installed_version()[..] != offer[..] { failed = true; return; }
+    asking = false;
+    check_version();
+    if how_many("desk") > 1 { return; }      // ほかにも開いていると、前の版がメモリーに残る。閉じ方は check_version が知らせる
+    save_memory();
+    let _ = write_file(AGAIN, "1");
+    if start("(sleep 1; desk)") < 0 { return; }
+    neo9::close();
+    exit(0);
+}
+
+const AW = 420.0;
+const AH = 176.0;
+
+fn draw_ask() {
+    let x = (W - AW) / 2.0;
+    let y = (H - BAR - AH) / 2.0;
+    glass(x + 2.0, y + 5.0, AW, AH, 10.0, 0x000000, 50);
+    glass(x, y, AW, AH, 10.0, 0xfbfbfd, 252);
+    neo9::font(17.0, 1);
+    neo9::color(INK);
+    let busy = update == FETCHING;
+    let title: u8[>..] = if busy { str("デスクトップ ", offer[..], " にしています…") } else if failed { str("アップデートが途中で止まりました") } else { str("デスクトップの新しい版 ", offer[..], " が出ています") };
+    neo9::text(x + 24.0, y + 22.0, title[..]);
+    neo9::font(15.0, 0);
+    let ask: u8[>..] = if busy { str("終わると、デスクトップを自動で開き直します。") } else if failed { str("網につながっているかを確かめて、もう一度試してください。") } else { str("アップデートしますか? (今は ", VERSION, ")") };
+    neo9::text(x + 24.0, y + 56.0, ask[..]);
+    neo9::font(13.0, 0);
+    neo9::color(GREY);
+    neo9::text(x + 24.0, y + 86.0, if failed { "それまで、このデスクトップは閉じないでください。" } else { "ほかのアプリの窓、壁紙、履歴は、そのまま残ります。" });
+    if busy { return; }
+    if menu_button(x + AW - 244.0, y + AH - 50.0, 104.0, if failed { "もう一度" } else { "はい" }) { begin_update(); }
+    if menu_button(x + AW - 128.0, y + AH - 50.0, 104.0, "あとで") { asking = false; }
 }
 
 // ----- アイコンと下の帯 -----
@@ -1359,6 +1509,7 @@ fn check_running() {
 
 // マウスの下で、一番手前にある層
 fn find_aim() -> i64 {
+    if asking && inside((W - AW) / 2.0, (H - BAR - AH) / 2.0, AW, AH) { return ASK; }
     if saying.len > 0 { let h = message_height(); if inside(W - 414.0, message_top(h), 400.0, h) { return MESSAGE; } }
     if searching { let h = search_height(); if inside((W - SW) / 2.0, H - BAR - h - 10.0, SW, h) { return SEARCH; } }
     if starting && inside((W - MW) / 2.0, H - BAR - MH - 10.0, MW, MH) { return START; }
@@ -1402,6 +1553,9 @@ fn main() {
         poll();
         term_work();
         if tick % 15 == 0 { check_running(); }
+        if tick % 90 == 10 { check_version(); }
+        if tick % 15 == 5 { update_work(); }
+        if tick % 648000 == 150 && !asking { ask_github(); }      // 開いて 5 秒後と、そのあと 6 時間ごと
         tick += 1;
         if saying.len > 0 && neo9::ms() > until { saying.resize(0, 0); }
 
@@ -1429,6 +1583,7 @@ fn main() {
         neo9::draw(paper, 0.0, 0.0);
         if tick % 8 == 0 && fly_look() < 0 { say("desktopfly の絵を読めません。PNG、JPEG、GIF、WebP が使えます", true); }
         fly_frame(W, H - BAR);
+        draw_version();
         layer = ICONS;
         draw_icons();
         let top = front;             // 描いている間に入れかわっても、このコマの順は変えない
@@ -1438,6 +1593,7 @@ fn main() {
         if starting { layer = START; draw_start(); }
         layer = TASKBAR;
         draw_bar();
+        if asking { layer = ASK; draw_ask(); }
         layer = MESSAGE;
         draw_message();
         if close_search { searching = false; }
