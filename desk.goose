@@ -1256,7 +1256,7 @@ fn draw_panel(p: i64) {
 }
 
 fn main() {
-    guard neo9::open("デスクトップ", W, H) else { print("窓を開けません。もう一度 desk と打ってください"); exit(1); }
+    guard neo9::open("neo9 デスクトップ", W, H) else { print("窓を開けません。もう一度 desk と打ってください"); exit(1); }
     guard_keys();
     neo9::fps(30.0);
     load_memory();
