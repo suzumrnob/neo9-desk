@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=PIANO
+Comment[ja]=MIDI の曲とジャズを演奏する
+Icon=piano
+Exec=piano %f
+TryExec=piano
+MimeType=audio/midi;
+SingleMainWindow=true
+Keywords=music;midi;jazz;
+Keywords[ja]=ピアノ;音楽;演奏;ジャズ;鍵盤;

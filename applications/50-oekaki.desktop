@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Paint
+Name[ja]=お絵かき
+Icon=paint
+Exec=oekaki
+TryExec=oekaki
+SingleMainWindow=true
+Keywords=paint;draw;
+Keywords[ja]=絵;描く;ペイント;

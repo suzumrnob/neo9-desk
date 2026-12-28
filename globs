@@ -1,0 +1,18 @@
+# 名前の終わりと種類 (freedesktop.org の shared-mime-info の globs の書き方)
+audio/midi:*.mid
+audio/midi:*.midi
+audio/x-wav:*.wav
+image/png:*.png
+image/jpeg:*.jpg
+text/plain:*.txt
+text/markdown:*.md
+text/x-csrc:*.c
+text/x-goose:*.goose
+text/csv:*.csv
+text/x-chdr:*.h
+text/x-c++src:*.cpp
+text/x-ruby:*.rb
+text/x-pascal:*.pas
+text/x-basic:*.b09
+text/html:*.html
+application/json:*.json

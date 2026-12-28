@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Memo
+Name[ja]=メモ帳
+Comment[ja]=文字を書く
+Icon=text
+Exec=memocho %f
+TryExec=memocho
+MimeType=text/plain;text/markdown;text/csv;text/x-csrc;text/x-chdr;text/x-c++src;text/x-goose;text/x-ruby;text/x-pascal;text/x-basic;text/html;application/json;
+Keywords=memo;text;edit;notepad;
+Keywords[ja]=文字;書く;めも;エディター;プログラム;
