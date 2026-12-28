@@ -1,5 +1,7 @@
 # neo9 のデスクトップ (desk)
 
+![アクセス数 (今日 / 累計)](https://hits.sh/github.com/suzumrnob/neo9-desk.svg?view=today-total&label=%E3%82%A2%E3%82%AF%E3%82%BB%E3%82%B9&color=0067c0)
+
 ブラウザーで動く [neo9](https://github.com/suzumrnob/neo9) に、デスクトップを足すパッケージです。neo9 の本体は変えません。
 
 ## 入れる
