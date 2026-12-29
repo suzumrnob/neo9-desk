@@ -10,6 +10,7 @@
 //   /h0/PKG/desk/applications   付いているもの
 //   /h0/USER/applications       自分で足すもの
 import std;
+import math;
 import os;
 import neo9;
 
@@ -34,6 +35,8 @@ extern "kidou" {
     fn term_stop() = "stop";
     fn term_cwd(to: u8[:]) -> i32 = "cwd";
     fn chdir_to(path: const u8[:]) -> i32;
+    fn voice_rate() -> i32;
+    fn voice(samples: const f32[:]);
 }
 
 // desktopfly の絵を、壁紙の上に描く絵筆
@@ -42,7 +45,7 @@ extern "tobu" {
     fn fly_frame(w: f64, h: f64) = "frame";
 }
 
-const VERSION = "0.7";               // neo9.json の version と同じにする
+const VERSION = "0.8";               // neo9.json の version と同じにする
 const HOME = "/h0/PKG/desk/";
 const MINE = "/h0/USER/applications";
 var W = 960.0;                       // 窓の広さ。画面いっぱいのときは、画面に合わせる
@@ -1258,8 +1261,75 @@ fn draw_setting(x: f64, y: f64) {
     neo9::color(0xffffff);
     neo9::disc(if wide { sx + 35.0 } else { sx + 13.0 }, y + 331.0, 9.0);
     if over(x + 16.0, y + 312.0, MW - 32.0, 38.0) && click { reshape = true; }
+    heading(x + 232.0, y + 370.0, "スタートボタン");
+    for i in 2 {
+        let bx = x + 232.0 + i * 104.0;
+        let by = y + 394.0;
+        if (i == 1) == kyu { glass(bx - 3.0, by - 3.0, 102.0, 50.0, 9.0, BLUE, 255); glass(bx - 1.0, by - 1.0, 98.0, 46.0, 7.0, 0xffffff, 255); }
+        glass(bx, by, 96.0, 44.0, 7.0, 0xe6ebf3, 255);
+        draw_mark(bx + 48.0, by + 22.0, i == 1);
+        if over(bx, by, 96.0, 44.0) && click { kyu = i == 1; }
+    }
     heading(x + 24.0, y + 370.0, "最近使ったもの");
     if menu_button(x + 24.0, y + 396.0, 130.0, "履歴を消す") { recent.resize(0, 0); save_memory(); say("最近使ったものを消しました。アプリとファイルは、そのままです", false); }
+}
+
+// ----- スタートボタンのキュー -----
+
+// 竜の子のキュー。覚えておかないので、デスクトップを開くと、いつも「9」から始まる
+var kyu = false;
+var pic_kyu: i32 = 0;
+var cry: f32[>..] = [];              // 「キュー」の波形。初めて鳴くときに作る
+var cry_end = 0.0;
+
+// neo9 のページのキュー (kyu.js) と同じ声。「k」の息と、上がって少し下がる高さ
+fn make_cry(rate: f64) {
+    let two_pi = 6.283185307;
+    var seed = 9;
+    var x1 = 0.0;                    // 息: 雑音を 2600 Hz のあたりだけ通す
+    var x2 = 0.0;
+    var y1 = 0.0;
+    var y2 = 0.0;
+    var breath = 0.0;
+    var hz = 560.0;
+    var turn = 0.0;                  // 声の波の、何周目か
+    for i in (rate * 0.64) as! i64 {
+        let t = i / rate;
+        var v = 0.0;
+        if t < 0.03 {
+            seed = (seed * 1103515245 + 12345) % 2147483648;
+            let n = (seed as f64) / 1073741824.0 - 1.0;
+            let y = 0.10768 * (n - x2) + 1.6636 * y1 - 0.78464 * y2;
+            x2 = x1;
+            x1 = n;
+            y2 = y1;
+            y1 = y;
+            breath = if t < 0.006 { 0.22 * t / 0.006 } else { breath * 0.99469 };
+            v += y * breath;
+        }
+        let u = t - 0.018;
+        if u >= 0.0 && u < 0.62 {
+            // 560 → 1180 → 1120 → 900 Hz。数字は、高さの比の対数と、かける秒数
+            let bend = if u < 0.13 { 0.7453 / 0.13 } else if u < 0.4 { -0.05219 / 0.27 } else { -0.21869 / 0.22 };
+            hz *= 1.0 + bend / rate;
+            turn += (hz + 16.0 * u / 0.62 * sin(two_pi * 13.0 * u)) / rate;
+            if turn >= 1.0 { turn -= 1.0; }
+            let tri = if turn < 0.25 { turn * 4.0 } else if turn < 0.75 { 2.0 - turn * 4.0 } else { turn * 4.0 - 4.0 };
+            let loud = if u < 0.03 { u / 0.03 } else if u < 0.42 { 1.0 } else { (0.62 - u) / 0.2 };
+            v += loud * (0.26 * tri + 0.07 * sin(two_pi * 2.0 * turn) + 0.025 * sin(two_pi * 3.0 * turn));
+        }
+        cry.push(min(max(v * 1.4, -1.0), 1.0) as f32);
+    }
+}
+
+// 鳴いている間に押しても、重ねない
+fn cry_kyu() {
+    if neo9::ms() < cry_end { return; }
+    let rate = voice_rate();
+    if rate == 0 { return; }
+    if cry.len == 0 { make_cry(rate); }
+    cry_end = neo9::ms() + 660.0;
+    voice(cry[..]);
 }
 
 // ----- 版 -----
@@ -1432,6 +1502,64 @@ fn two(n: i32) -> u8[>..] { return str(if n < 10 { "0" } else { "" }, n); }
 // autostart は設定のファイルなので、下の帯には並べない
 fn on_bar(i: i64) -> bool { return apps[i].show && apps[i].exec != "@autostart"; }
 
+// スタートボタンの絵。まん中の場所で決める
+fn draw_mark(x: f64, y: f64, dragon: bool) {
+    if dragon && pic_kyu > 0 { neo9::draw(pic_kyu, x - 18.0, y - 18.0); return; }
+    glass(x - 13.0, y - 13.0, 26.0, 26.0, 7.0, BLUE, 255);
+    neo9::font(19.0, 1);
+    neo9::color(0xffffff);
+    neo9::text(x - neo9::textw("9") / 2.0, y - 10.0, "9");
+}
+
+// ----- 開いたときの「9」 -----
+
+// 左の外から落ちて、下の帯の上を転がり、検索枠に当たって止まる。止まるまでは絵だけで、押しても動かない
+var rolling = true;
+var roll_from = 0.0;                 // 転がり始めた時刻
+var pic_nine: i32 = 0;               // 回すので、2 倍の大きさで描いておく
+const ROLL_FALL = 0.75;              // 落ちるまでの秒数
+const ROLL_HIT = 4.4;                // 検索枠に当たる
+const ROLL_END = 5.0;                // 止まる
+
+fn make_nine() {
+    pic_nine = neo9::image(60, 60);
+    neo9::target(pic_nine);
+    neo9::clear(-1);
+    glass(4.0, 4.0, 52.0, 52.0, 14.0, BLUE, 255);
+    neo9::font(38.0, 1);
+    neo9::color(0xffffff);
+    neo9::text(30.0 - neo9::textw("9") / 2.0, 10.0, "9");
+    neo9::target(0);
+}
+
+// home はスタートボタンのまん中
+fn draw_roll(home: f64) {
+    if roll_from == 0.0 { roll_from = neo9::ms(); }
+    let t = (neo9::ms() - roll_from) / 1000.0;
+    if t >= ROLL_END { rolling = false; return; }
+    let floor = H - BAR + 37.0;
+    let hit = home + 8.6;            // 検索枠の左の端に、右の角が触れる所
+    var cx = home;
+    if t < ROLL_HIT {
+        let u = t / ROLL_HIT;
+        cx = -20.0 + (hit + 20.0) * u * (1.55 - 0.55 * u);
+    } else {
+        let u = (t - ROLL_HIT) / (ROLL_END - ROLL_HIT);
+        cx = home + 8.6 * (1.0 - u) * (1.0 - u);
+    }
+    // 転がった長さの分だけ回す。止まる所で、ちょうどまっすぐになる
+    let turn = (cx - home) / 14.64;
+    // 角の丸い四角なので、傾くと中心が少し上がる
+    let rise = 7.0 + 6.0 * (abs(sin(turn)) + abs(cos(turn)));
+    // 落ちて、2 回小さくはねる
+    let drop = H * 0.55 - BAR;
+    var up = 0.0;
+    if t < ROLL_FALL { let f = t / ROLL_FALL; up = drop * (1.0 - f * f); }
+    else if t < ROLL_FALL + 0.5 { let f = (t - ROLL_FALL) / 0.5; up = drop * 0.44 * f * (1.0 - f); }
+    else if t < ROLL_FALL + 0.75 { let f = (t - ROLL_FALL - 0.5) / 0.25; up = drop * 0.11 * f * (1.0 - f); }
+    neo9::sprite(pic_nine, cx, floor - rise - up, 0.5, turn * 57.29578);
+}
+
 fn draw_bar() {
     let y = H - BAR;
     neo9::color(0xeef4fb);
@@ -1444,12 +1572,12 @@ fn draw_bar() {
     for i in apps.len { if on_bar(i) { count += 1; } }
     var x = (W - 252.0 - count * 46.0) / 2.0;
     // スタート
-    if over(x, y, 44.0, BAR) || starting { glass(x + 1.0, y + 4.0, 42.0, 40.0, 5.0, 0xffffff, 200); }
-    glass(x + 9.0, y + 11.0, 26.0, 26.0, 7.0, BLUE, 255);
-    neo9::font(19.0, 1);
-    neo9::color(0xffffff);
-    neo9::text(x + 22.0 - neo9::textw("9") / 2.0, y + 14.0, "9");
-    if over(x, y, 44.0, BAR) && click { if starting { starting = false; } else { open_start(); } }
+    let home = x + 22.0;
+    let ready = !rolling;            // 転がっている間は、まだボタンではない
+    if ready && (over(x, y, 44.0, BAR) || starting) { glass(x + 1.0, y + 4.0, 42.0, 40.0, 5.0, 0xffffff, 200); }
+    if ready { draw_mark(home, y + 24.0, kyu); }
+    if ready && over(x, y, 44.0, BAR) && click && kyu { cry_kyu(); }
+    if ready && over(x, y, 44.0, BAR) && click { if starting { starting = false; } else { open_start(); } }
     x += 46.0;
     // 検索枠
     let hot = over(x, y + 7.0, 196.0, 34.0);
@@ -1489,6 +1617,7 @@ fn draw_bar() {
     let d = str(now(0), "月", now(1), "日 (", days[now(2)], ")");
     neo9::text(W - 16.0 - neo9::textw(t[..]), y + 6.0, t[..]);
     neo9::text(W - 16.0 - neo9::textw(d[..]), y + 25.0, d[..]);
+    if rolling { draw_roll(home); if !rolling { draw_mark(home, y + 24.0, kyu); } }
 }
 
 // ----- 全体 -----
@@ -1539,6 +1668,8 @@ fn main() {
     pic_sound = picture("audio-midi", 64);
     pic_text = picture("text", 64);
     pic_image = picture("image", 64);
+    pic_kyu = picture("kyu", 36);
+    make_nine();
     let _ = read_file(str(HOME, "globs"), globs);
     load_apps();
     add_inside("ファイル", "@files", "folder", "files;folder;フォルダー;");

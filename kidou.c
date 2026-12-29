@@ -140,3 +140,23 @@ EXPORT("chdir_to") int chdir_to(const char *s, int n) {
     memcpy(tcwd, s, n); tcwd[n] = 0;
     return I_ChgDir(tcwd, 1);
 }
+
+/* 声。音の輪に波形を入れておくと、音のスレッドが読んで鳴らす (並びは neo9 の ring.js と同じ。piano も使っている) */
+SYS("F$Audio") int F_Audio(void *);
+#define RING 131072
+static float wave_ring[RING];
+static struct { int rate, ch, cap; float *buf; int rd, wr; } ring = { 48000, 1, RING, wave_ring, 0, 0 };
+
+/* 1 秒に何点の波形が要るか。音を出せなければ 0 */
+EXPORT("voice_rate") int voice_rate(void) {
+    static int got;
+    if (!got) got = F_Audio(&ring);
+    return got > 0 ? got : 0;
+}
+
+EXPORT("voice") void voice(const float *s, int n) {
+    unsigned w = ring.wr;
+    if (n > RING) n = RING;
+    for (int i = 0; i < n; i++, w++) wave_ring[w & (RING - 1)] = s[i];
+    __atomic_store_n(&ring.wr, (int)w, __ATOMIC_SEQ_CST);
+}
