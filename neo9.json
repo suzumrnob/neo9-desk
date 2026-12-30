@@ -1,6 +1,6 @@
 {
  "name": "desk",
- "version": "0.8",
+ "version": "0.9",
  "title": "デスクトップ (アイコンからアプリを始め、ファイルを開く)",
  "license": "MIT, LGPL-3.0, Apache-2.0",
  "needs": ["piano", "qt"],
@@ -14,7 +14,10 @@
   "icons/image-64.png",
   "icons/paint-32.png",
   "icons/paint-64.png",
+  "icons/kyu-32.png",
   "icons/kyu-36.png",
+  "icons/kyu-64.png",
+  "icons/kyu-3d.webp",
   "icons/piano-32.png",
   "icons/piano-64.png",
   "icons/rocket-32.png",

@@ -45,7 +45,7 @@ extern "tobu" {
     fn fly_frame(w: f64, h: f64) = "frame";
 }
 
-const VERSION = "0.8";               // neo9.json の version と同じにする
+const VERSION = "0.9";               // neo9.json の version と同じにする
 const HOME = "/h0/PKG/desk/";
 const MINE = "/h0/USER/applications";
 var W = 960.0;                       // 窓の広さ。画面いっぱいのときは、画面に合わせる
@@ -210,6 +210,7 @@ fn launch(i: i64, file: const u8[:]) {
     if apps[i].exec == "@files" { toggle(FOLDER); return; }
     if apps[i].exec == "@term" { toggle(TERM); return; }
     if apps[i].exec == "@autostart" { edit_autostart(); return; }
+    if apps[i].exec == "@kyu" { start_trip(); return; }
     begin(i, file);
 }
 
@@ -1322,14 +1323,220 @@ fn make_cry(rate: f64) {
     }
 }
 
-// 鳴いている間に押しても、重ねない
-fn cry_kyu() {
+// 鳴いている間に押しても、重ねない。loud は大きさ (1 がふつう)
+fn cry_kyu(loud: f64) {
     if neo9::ms() < cry_end { return; }
     let rate = voice_rate();
     if rate == 0 { return; }
     if cry.len == 0 { make_cry(rate); }
     cry_end = neo9::ms() + 660.0;
-    voice(cry[..]);
+    if loud == 1.0 { voice(cry[..]); return; }
+    var soft_cry: f32[>..] = [];
+    for v in cry { soft_cry.push((v * loud) as! f32); }
+    voice(soft_cry[..]);
+}
+
+// ----- キューの旅 -----
+
+// 壁紙の弧は、手前から奥へ続く丘。KYU のアイコンを押すと、キューが丘を 1 つずつ越えて、小さくなりながら奥へ行く
+var trip = false;
+var trip_from = 0.0;                 // 押した時刻
+var trip_x = 0.0;                    // 押したときの、アイコンのまん中
+var trip_y = 0.0;
+var trip_said = 0;                   // 何回鳴いたか
+var kyu_way: i32[24] = [0; 24];      // 立体のキューを 15 度ずつ回した絵。0 が前、6 が左、12 が後ろ、18 が右
+var kyu_egg: i32[16] = [0; 16];      // 卵に入ったキューが、右へ 1 回転する絵
+const LEAP = 1.35;                   // アイコンから跳んで、下に着く時刻
+const JUMP = 2.35;                   // 転がり終わって、殻から出る時刻
+const HILL = 1.2;                    // 丘 1 つにかける秒数
+const TOP = JUMP + HILL * 7.0;       // 一番奥の丘の上に着く
+const BYE = TOP + 2.3;               // 向こう側へ消える
+const TRIP_END = BYE + 1.6;          // アイコンが戻る
+
+// 丘 j (0 が一番奥、6 が一番手前) の、x の所の高さ。make_paper の弧と同じ形
+fn hill_y(j: i64, x: f64) -> f64 {
+    let big = max(W / 960.0, H / 600.0);
+    let a = (x - W + (340.0 - j * 34.0) * big) / ((620.0 - j * 62.0) * big);
+    return H + (90.0 - j * 6.0) * big - (440.0 - j * 44.0) * big * sqrt(max(1.0 - a * a, 0.0));
+}
+
+// 丘 j を越える所。右へ左へ行き来して、次にどこから顔を出すかを読みにくくする
+fn pass_x(j: i64) -> f64 {
+    let from_right: f64[7] = [400.0, 170.0, 420.0, 130.0, 340.0, 90.0, 230.0];
+    return W - from_right[j] * max(W / 960.0, H / 600.0);
+}
+
+fn tall(j: f64) -> f64 { return max(W / 960.0, H / 600.0) * (21.0 + 51.0 * pow(j / 7.0, 1.3)); }
+
+fn soft(u: f64) -> f64 { let c = min(max(u, 0.0), 1.0); return c * c * (3.0 - 2.0 * c); }
+
+// 立体のキューの絵を、1 枚に並べたものから切り分ける
+fn cut_kyu() {
+    let all = neo9::load(str(HOME, "icons/kyu-3d.webp"));
+    for i in 40 {
+        let one = neo9::image(128, 128);
+        neo9::target(one);
+        neo9::clear(-1);
+        neo9::draw(all, 0.0 - (i % 8) * 128.0, 0.0 - (i / 8) * 128.0);
+        if i < 24 { kyu_way[i] = one; } else { kyu_egg[i - 24] = one; }
+    }
+    neo9::target(0);
+    if all != 0 { drop_image(all); }
+}
+
+// 向き (度)。0 が前、90 が左、180 が後ろ、270 が右
+fn facing(deg: f64) -> i32 { return kyu_way[((deg + 727.5) / 15.0) as! i64 % 24]; }
+
+// 殻の出入りの、小さなかけら。u は 0 から 1
+fn draw_puff(x: f64, y: f64, size: f64, u: f64) {
+    if u <= 0.0 || u >= 1.0 { return; }
+    neo9::alpha((230.0 * (1.0 - u)) as! i32);
+    for i in 9 {
+        let a = i * 0.698 + 0.3;
+        let r = size * (0.35 + 0.55 * u);
+        neo9::color(if i % 3 == 0 { 0xe5b33a } else { 0xfff8e6 });
+        neo9::disc(x + cos(a) * r, y + sin(a) * r + size * 0.3 * u * u, size * 0.07 * (1.2 - u));
+    }
+    neo9::alpha(255);
+}
+
+// 足もとの場所で描く。hide の丘より手前には出ない (その丘の壁紙を、上から重ねる)
+fn draw_kyu(pic: i32, x: f64, foot: f64, size: f64, angle: f64, hide: i64) {
+    neo9::sprite(pic, x, foot - size * 0.44, size * 1.14 / 128.0, angle);
+    if hide > 6 { return; }
+    let from = (x - size * 0.75) as! i64;
+    let low = foot + size * 0.3;
+    for i in (size * 1.5) as! i64 + 2 {
+        let c = from + i;
+        let y = hill_y(hide, c + 0.5) as! i64;
+        if y < low && c >= 0 && c < W {
+            neo9::clip(c as! i32, y as! i32, 1, (low - y) as! i32 + 1);
+            neo9::draw(paper, 0.0, 0.0);
+        }
+    }
+    neo9::clip(0, 0, 0, 0);
+}
+
+fn start_trip() {
+    if trip { return; }
+    trip = true;
+    trip_from = neo9::ms();
+    trip_said = 0;
+}
+
+// n 回目の声。奥へ行くほど小さい
+fn far_cry(n: i64, loud: f64) {
+    if trip_said >= n { return; }
+    trip_said = n;
+    cry_kyu(loud);
+}
+
+fn draw_trip() {
+    if !trip { return; }
+    let t = (neo9::ms() - trip_from) / 1000.0;
+    if t >= TRIP_END { trip = false; return; }
+    far_cry(1, 1.0);
+    let land = W - 330.0 * max(W / 960.0, H / 600.0);
+    let ground = H - BAR - 8.0;
+    if t < JUMP {
+        let big = tall(7.0);
+        let start_y = trip_y + 30.0;
+        let down = land - big * 2.4;                  // 着く所。ここから land まで転がる
+        if t < 0.3 { return; }                        // 初めは、アイコンの絵がその場でしゃがむ (draw_home)
+        var x = down;
+        var y = ground;
+        var size = big;
+        var turn = 0.0;                               // 何回転したか
+        if t < LEAP {
+            // 空中で卵に入り、回りながら落ちる
+            let u = (t - 0.3) / (LEAP - 0.3);
+            x = trip_x + (down - trip_x) * u;
+            y = start_y + (ground - start_y) * u * u - 4.0 * u * (1.0 - u) * min(H * 0.2, 170.0);
+            size = 60.0 + (big - 60.0) * u;
+            turn = 1.25 * u;
+        } else {
+            // 小さくはねて、転がって止まる
+            let u = (t - LEAP) / (JUMP - LEAP);
+            x = down + (land - down) * u * (2.0 - u);
+            y = ground - max(sin(u * 3.1416 * 2.0), 0.0) * big * 0.35 * (1.0 - u);
+            turn = 1.25 + 0.75 * u * (2.0 - u);
+        }
+        draw_kyu(kyu_egg[(turn * 16.0 + 0.5) as! i64 % 16], x, y, size, 0.0, 7);
+        draw_puff(trip_x, trip_y, 60.0, (t - 0.3) / 0.4);
+        return;
+    }
+    draw_puff(land, ground - tall(7.0) * 0.45, tall(7.0), (t - JUMP) / 0.5);
+    if t < TOP {
+        let k = min(((t - JUMP) / HILL) as! i64, 6);
+        let j = 6 - k;                                // 今いる丘
+        let u = (t - JUMP) / HILL - k;
+        let to = pass_x(j);
+        // 前の丘のかげにいた所から
+        let x0 = if j == 6 { land } else { pass_x(j + 1) + (to - pass_x(j + 1)) * 0.3 };
+        if u < 0.78 || j == 0 {
+            // 丘をのぼる。小さく跳ねながら
+            let v = min(u / 0.78, 1.0);
+            let size = tall(j + 1.0 - v);
+            let x = x0 + (to - x0) * v;
+            let y0 = if j == 6 { ground } else { hill_y(j + 1, x0) + size * 1.25 };
+            let y = y0 + (hill_y(j, to) + size * 0.06 - y0) * soft(v * 1.05);
+            let hop = abs(sin(v * 3.1416 * 3.0));
+            // 行く先のほうを少し向いて歩く。初めの丘では、殻から出て右を向いた所から
+            let way = (if to > x0 { 218.0 } else { 142.0 }) + sin(v * 3.1416 * 3.0) * 14.0;
+            let from = if j == 6 { 285.0 } else { way };
+            draw_kyu(facing(from + (way - from) * soft(v * 3.0)), x, y - hop * size * 0.2, size, sin(v * 3.1416 * 3.0) * 5.0, j + 1);
+        } else {
+            // 越えて、丘の向こうへ下りる。横へは、見えないところで動く
+            let v = (u - 0.78) / 0.22;
+            let size = tall(j);
+            let next = pass_x(j - 1);
+            draw_kyu(facing(180.0), to + (next - to) * 0.3 * v, hill_y(j, to) + size * (0.06 + 1.25 * v * v) - size * 0.35 * v * (1.0 - v) * 4.0 * (1.0 - v), size, 0.0, j);
+        }
+        if t > JUMP + HILL * 3.1 { far_cry(2, 0.45); }
+        if t > JUMP + HILL * 5.1 { far_cry(3, 0.22); }
+        return;
+    }
+    let x = pass_x(0);
+    let size = tall(0.0);
+    let edge = hill_y(0, x);
+    if t < BYE {
+        // 一番奥で振り向いて鳴き、また向こうを向いて跳ぶ
+        let u = t - TOP;
+        if u > 0.6 { far_cry(4, 0.12); }
+        if u < 1.7 {
+            let way = 142.0 - 142.0 * soft(u / 0.5) + 180.0 * soft((u - 1.3) / 0.4);
+            let hop = if u > 0.5 && u < 1.3 { abs(sin((u - 0.5) * 7.854)) } else { 0.0 };
+            draw_kyu(facing(way), x, edge + size * 0.06 - hop * size * 0.25, size, 0.0, 1);
+        } else {
+            let v = (u - 1.7) / 0.6;
+            draw_kyu(facing(180.0), x, edge + size * (0.06 + 1.5 * v * v) - size * 2.4 * v * (1.0 - v), size, 0.0, 0);
+        }
+        return;
+    }
+    // 消えた所で、星が 1 つ光る
+    let u = (t - BYE) / 0.9;
+    if u < 1.0 {
+        let r = 11.0 * sin(u * 3.1416) * max(W / 960.0, H / 600.0);
+        let y = edge - 14.0;
+        neo9::color(0xfff3b0);
+        neo9::alpha(240);
+        neo9::poly([x, y - r, x + r * 0.2, y - r * 0.2, x + r, y, x + r * 0.2, y + r * 0.2, x, y + r, x - r * 0.2, y + r * 0.2, x - r, y, x - r * 0.2, y - r * 0.2]);
+        neo9::alpha(255);
+    }
+}
+
+// アイコンの絵。いつもの平らなキュー。旅の間は空けておき、終わりにぽんと戻る
+fn draw_home(x: f64, y: f64, pic: i32) {
+    trip_x = x;
+    trip_y = y;
+    if !trip { neo9::sprite(pic, x, y, 1.0, 0.0); return; }
+    let gone = (neo9::ms() - trip_from) / 1000.0;
+    if gone < 0.3 { neo9::sprite(pic, x, y + sin(gone / 0.3 * 3.1416) * 6.0, 1.0, 0.0); return; }
+    let left = TRIP_END - (neo9::ms() - trip_from) / 1000.0;
+    if left < 0.5 {
+        let u = 1.0 - max(left, 0.0) / 0.5;
+        neo9::sprite(pic, x, y, max(u * (1.0 + 0.9 * (1.0 - u)), 0.05), 0.0);
+    }
 }
 
 // ----- 版 -----
@@ -1485,10 +1692,11 @@ fn draw_icons() {
             let y = 14.0 + (n % rows) * 104.0;
             n += 1;
             if over(x, y, 96.0, 100.0) {
-                glass(x, y, 96.0, 100.0, 6.0, 0xffffff, 90);
+                if !trip || apps[i].exec != "@kyu" { glass(x, y, 96.0, 100.0, 6.0, 0xffffff, 90); }
                 if click { want = i; }
             }
-            neo9::draw(apps[i].big, x + 16.0, y + 6.0);
+            if apps[i].exec == "@kyu" { draw_home(x + 48.0, y + 38.0, apps[i].big); }
+            else { neo9::draw(apps[i].big, x + 16.0, y + 6.0); }
             neo9::font(14.0, 1);
             neo9::color(if paper_kind == 3 { 0xf2f5fb } else { 0x17324f });
             label(x + 3.0, y + 76.0, 90.0, apps[i].name);
@@ -1500,7 +1708,7 @@ fn draw_icons() {
 fn two(n: i32) -> u8[>..] { return str(if n < 10 { "0" } else { "" }, n); }
 
 // autostart は設定のファイルなので、下の帯には並べない
-fn on_bar(i: i64) -> bool { return apps[i].show && apps[i].exec != "@autostart"; }
+fn on_bar(i: i64) -> bool { return apps[i].show && apps[i].exec != "@autostart" && apps[i].exec != "@kyu"; }
 
 // スタートボタンの絵。まん中の場所で決める
 fn draw_mark(x: f64, y: f64, dragon: bool) {
@@ -1576,7 +1784,7 @@ fn draw_bar() {
     let ready = !rolling;            // 転がっている間は、まだボタンではない
     if ready && (over(x, y, 44.0, BAR) || starting) { glass(x + 1.0, y + 4.0, 42.0, 40.0, 5.0, 0xffffff, 200); }
     if ready { draw_mark(home, y + 24.0, kyu); }
-    if ready && over(x, y, 44.0, BAR) && click && kyu { cry_kyu(); }
+    if ready && over(x, y, 44.0, BAR) && click && kyu { cry_kyu(1.0); }
     if ready && over(x, y, 44.0, BAR) && click { if starting { starting = false; } else { open_start(); } }
     x += 46.0;
     // 検索枠
@@ -1669,12 +1877,14 @@ fn main() {
     pic_text = picture("text", 64);
     pic_image = picture("image", 64);
     pic_kyu = picture("kyu", 36);
+    cut_kyu();
     make_nine();
     let _ = read_file(str(HOME, "globs"), globs);
     load_apps();
     add_inside("ファイル", "@files", "folder", "files;folder;フォルダー;");
     add_inside("TERM", "@term", "term", "term;terminal;shell;neo9;端末;命令;ターミナル;");
     add_inside("autostart", "@autostart", "rocket", "autostart;startup;atdate;every;自動;起動;じどう;");
+    add_inside("KYU", "@kyu", "kyu", "kyu;キュー;きゅー;竜;りゅう;");
     let _ = chdir_to("/h0/USER");
     where_am_i();
     put("neo9 の命令を打てます。一覧は help、終わるときは exit\n");
@@ -1712,6 +1922,7 @@ fn main() {
         if starting && click && aim != START && aim != TASKBAR && aim != MESSAGE { starting = false; }
 
         neo9::draw(paper, 0.0, 0.0);
+        draw_trip();
         if tick % 8 == 0 && fly_look() < 0 { say("desktopfly の絵を読めません。PNG、JPEG、GIF、WebP が使えます", true); }
         fly_frame(W, H - BAR);
         draw_version();
