@@ -45,7 +45,7 @@ extern "tobu" {
     fn fly_frame(w: f64, h: f64) = "frame";
 }
 
-const VERSION = "0.9";               // neo9.json の version と同じにする
+const VERSION = "0.10";              // neo9.json の version と同じにする
 const HOME = "/h0/PKG/desk/";
 const MINE = "/h0/USER/applications";
 var W = 960.0;                       // 窓の広さ。画面いっぱいのときは、画面に合わせる
