@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=9eye
+Comment[ja]=マウスのほうを向く、竜の子キュー
+Icon=9eye
+Exec=9eye
+TryExec=9eye
+SingleMainWindow=true
+Keywords=eye;kyu;mouse;
+Keywords[ja]=キュー;きゅー;竜;りゅう;目;マウス;
